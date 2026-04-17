@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Reconocimiento de placas</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --surface: #1a2332;
+      --border: #2d3a4f;
+      --text: #e7ecf3;
+      --muted: #8b9cb3;
+      --accent: #3d8bfd;
+      --ok: #34c759;
+      --err: #ff453a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 640px; margin: 0 auto; padding: 1.5rem; }
+    h1 { font-size: 1.35rem; font-weight: 600; margin: 0 0 0.25rem; }
+    p.sub { color: var(--muted); margin: 0 0 1.25rem; font-size: 0.9rem; }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.25rem;
+      margin-bottom: 1rem;
+    }
+    .drop {
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 2rem 1rem;
+      text-align: center;
+      color: var(--muted);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .drop:hover, .drop.drag { border-color: var(--accent); background: rgba(61, 139, 253, 0.06); }
+    .drop input { display: none; }
+    .row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
+    button {
+      font: inherit;
+      padding: 0.55rem 1rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .preview {
+      margin-top: 1rem;
+      max-width: 100%;
+      border-radius: 8px;
+      display: none;
+      border: 1px solid var(--border);
+    }
+    .preview.visible { display: block; }
+    video.preview { max-height: 240px; background: #000; }
+    pre.out {
+      margin: 0;
+      padding: 1rem;
+      background: #0a0e12;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .badge { display: inline-block; padding: 0.2rem 0.5rem; border-radius: 6px; font-size: 0.75rem; font-weight: 600; }
+    .badge.ok { background: rgba(52, 199, 89, 0.2); color: var(--ok); }
+    .badge.fail { background: rgba(255, 69, 58, 0.2); color: var(--err); }
+    a { color: var(--accent); }
+    .hidden { display: none !important; }
+    .cam-hint {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin: 0.75rem 0 0;
+      line-height: 1.45;
+    }
+    .cam-opt {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.5rem;
+      font-size: 0.85rem;
+      margin-top: 0.65rem;
+      cursor: pointer;
+      color: var(--text);
+    }
+    .cam-opt input { margin-top: 0.2rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Reconocimiento de placas (Colombia)</h1>
+    <p class="sub">Formato: ABC123 o ABC12D · <a href="/docs">OpenAPI</a> · <a href="/">JSON raíz</a></p>
+
+    <div class="panel">
+      <div class="drop" id="drop" tabindex="0" role="button" aria-label="Elegir imagen">
+        <span id="dropLabel">Arrastra una imagen o haz clic para elegir</span>
+        <input type="file" id="file" accept="image/*" />
+      </div>
+      <img id="imgPreview" class="preview" alt="Vista previa" />
+      <video id="video" class="preview video" playsinline autoplay muted></video>
+      <canvas id="canvas" class="hidden"></canvas>
+
+      <div class="row">
+        <button type="button" class="primary" id="btnSend" disabled>Reconocer placa</button>
+        <button type="button" id="btnCam">Usar cámara del navegador</button>
+        <button type="button" id="btnSnap" class="hidden">Capturar foto</button>
+        <button type="button" id="btnStopCam" class="hidden">Cerrar cámara</button>
+      </div>
+      <p class="cam-hint hidden" id="camHint">
+        <strong>¿Voltear la imagen?</strong> Con la cámara <em>trasera</em> suele <strong>no</strong> hacer falta.
+        Con cámara <em>frontal</em> o si la placa se ve “al revés” en el resultado, active la casilla de abajo.
+      </p>
+      <label class="cam-opt hidden" id="flipRow">
+        <input type="checkbox" id="flipH" />
+        <span>Voltear horizontalmente al capturar (corregir texto espejado)</span>
+      </label>
+    </div>
+
+    <div class="panel">
+      <div id="statusRow" class="hidden">
+        <span id="badge" class="badge"></span>
+        <span id="plateLine" style="margin-left:0.5rem;font-weight:600"></span>
+      </div>
+      <p style="margin:0.75rem 0 0.35rem;font-size:0.8rem;color:var(--muted)">Respuesta JSON</p>
+      <pre class="out" id="out">—</pre>
+    </div>
+  </div>
+
+  <script>
+    const drop = document.getElementById("drop");
+    const fileInput = document.getElementById("file");
+    const dropLabel = document.getElementById("dropLabel");
+    const imgPreview = document.getElementById("imgPreview");
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const btnSend = document.getElementById("btnSend");
+    const btnCam = document.getElementById("btnCam");
+    const btnSnap = document.getElementById("btnSnap");
+    const btnStopCam = document.getElementById("btnStopCam");
+    const out = document.getElementById("out");
+    const statusRow = document.getElementById("statusRow");
+    const badge = document.getElementById("badge");
+    const plateLine = document.getElementById("plateLine");
+    const camHint = document.getElementById("camHint");
+    const flipRow = document.getElementById("flipRow");
+    const flipH = document.getElementById("flipH");
+
+    let currentFile = null;
+    let stream = null;
+
+    function applyVideoMirror() {
+      if (!video.classList.contains("visible")) return;
+      video.style.transform = flipH.checked ? "scaleX(-1)" : "";
+    }
+
+    flipH.addEventListener("change", applyVideoMirror);
+
+    async function openCameraStream() {
+      const tryEnv = { video: { facingMode: "environment" }, audio: false };
+      const tryUser = { video: { facingMode: "user" }, audio: false };
+      const tryAny = { video: true, audio: false };
+      try {
+        return await navigator.mediaDevices.getUserMedia(tryEnv);
+      } catch (e1) {
+        try {
+          return await navigator.mediaDevices.getUserMedia(tryUser);
+        } catch (e2) {
+          return await navigator.mediaDevices.getUserMedia(tryAny);
+        }
+      }
+    }
+
+    function setPreviewFile(file) {
+      currentFile = file;
+      btnSend.disabled = !file;
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      imgPreview.src = url;
+      imgPreview.classList.add("visible");
+      video.classList.remove("visible");
+      dropLabel.textContent = file.name;
+    }
+
+    drop.addEventListener("click", () => fileInput.click());
+    drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); }});
+    fileInput.addEventListener("change", () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (f) setPreviewFile(f);
+    });
+    ["dragenter", "dragover"].forEach((ev) => {
+      drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("drag"); });
+    });
+    ["dragleave", "drop"].forEach((ev) => {
+      drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("drag"); });
+    });
+    drop.addEventListener("drop", (e) => {
+      const f = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f && f.type.startsWith("image/")) setPreviewFile(f);
+    });
+
+    async function stopCam() {
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+        stream = null;
+      }
+      video.srcObject = null;
+      video.style.transform = "";
+      video.classList.remove("visible");
+      btnSnap.classList.add("hidden");
+      btnStopCam.classList.add("hidden");
+      camHint.classList.add("hidden");
+      flipRow.classList.add("hidden");
+    }
+
+    btnCam.addEventListener("click", async () => {
+      try {
+        await stopCam();
+        stream = await openCameraStream();
+        video.srcObject = stream;
+        video.classList.add("visible");
+        camHint.classList.remove("hidden");
+        flipRow.classList.remove("hidden");
+        applyVideoMirror();
+        imgPreview.classList.remove("visible");
+        btnSnap.classList.remove("hidden");
+        btnStopCam.classList.remove("hidden");
+        dropLabel.textContent = "Cámara activa — captura una foto";
+        currentFile = null;
+        btnSend.disabled = true;
+      } catch (e) {
+        out.textContent = JSON.stringify({ error: String(e.message || e), hint: "Permite el acceso a la cámara o usa un archivo." }, null, 2);
+      }
+    });
+
+    btnSnap.addEventListener("click", () => {
+      const w = video.videoWidth;
+      const h = video.videoHeight;
+      if (!w || !h) return;
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.save();
+      if (flipH.checked) {
+        ctx.translate(w, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(video, 0, 0, w, h);
+      ctx.restore();
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const f = new File([blob], "captura.jpg", { type: "image/jpeg" });
+        setPreviewFile(f);
+        stopCam();
+      }, "image/jpeg", 0.92);
+    });
+
+    btnStopCam.addEventListener("click", () => stopCam());
+
+    btnSend.addEventListener("click", async () => {
+      if (!currentFile) return;
+      out.textContent = "Procesando…";
+      statusRow.classList.add("hidden");
+      btnSend.disabled = true;
+      try {
+        const fd = new FormData();
+        fd.append("file", currentFile);
+        const res = await fetch("/plates/recognize", { method: "POST", body: fd });
+        const data = await res.json().catch(() => ({}));
+        out.textContent = JSON.stringify(data, null, 2);
+        statusRow.classList.remove("hidden");
+        const httpOk = res.ok;
+        if (data.ok === true) {
+          badge.textContent = "OK";
+          badge.className = "badge ok";
+          plateLine.textContent = data.plate ? data.plate + " (" + (data.plate_format || "") + ")" : "";
+        } else if (!httpOk) {
+          badge.textContent = "Error";
+          badge.className = "badge fail";
+          const d = data.detail;
+          plateLine.textContent = typeof d === "string" ? d : (Array.isArray(d) ? d.map((x) => x.msg || x).join(" ") : res.statusText);
+        } else {
+          badge.textContent = "Sin placa";
+          badge.className = "badge fail";
+          plateLine.textContent = data.message || "";
+        }
+      } catch (e) {
+        out.textContent = JSON.stringify({ error: String(e.message || e) }, null, 2);
+        statusRow.classList.add("hidden");
+      } finally {
+        btnSend.disabled = !currentFile;
+      }
+    });
+  </script>
+</body>
+</html>

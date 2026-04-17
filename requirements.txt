@@ -1,0 +1,11 @@
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+python-multipart>=0.0.6
+opencv-python-headless>=4.9.0
+numpy>=1.26.0
+Pillow>=10.0.0
+pytesseract>=0.3.10
+# Binario Tesseract vía pip (Linux/macOS). En Windows no hay wheel: use winget o el instalador UB Mannheim.
+tesseract-bin>=1.1.0; sys_platform != "win32"
+# Opcional: motor adicional (pesado). Activar con PLATE_OCR_ENGINES=tesseract,easyocr
+easyocr>=1.7.0
